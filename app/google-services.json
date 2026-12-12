@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "564556078815",
+    "project_id": "voicetest-bb679",
+    "storage_bucket": "voicetest-bb679.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:564556078815:android:06dddb1d9d539e605c136a",
+        "android_client_info": {
+          "package_name": "com.kichuu.voicetest"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAgVZJ6KYiqefQSxE6Op1iV-bLkbxeHuVI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
