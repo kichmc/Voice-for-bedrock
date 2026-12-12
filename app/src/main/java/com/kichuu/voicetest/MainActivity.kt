@@ -1,33 +1,32 @@
 package com.kichuu.voicetest
 
 import android.Manifest
-import android.app.*
-import android.content.Intent
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.os.*
 import android.view.Gravity
 import android.widget.*
+import com.google.firebase.messaging.FirebaseMessaging
 
 class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        val allow = Button(this).apply {
-            text = "1. Allow mic + notifications"
-            setOnClickListener { askPermissions() }
-        }
-        val test = Button(this).apply {
-            text = "2. Send invite in 10 seconds"
-            setOnClickListener { scheduleInvite() }
-        }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(48, 48, 48, 48)
-            addView(allow)
-            addView(test)
+            addView(button("1. Allow mic + notifications") { askPermissions() })
+            addView(button("2. Send invite in 10 seconds") { scheduleInvite() })
+            addView(button("3. Copy push token") { copyToken() })
         })
+    }
+
+    private fun button(label: String, action: () -> Unit) = Button(this).apply {
+        text = label
+        setOnClickListener { action() }
     }
 
     private fun askPermissions() {
@@ -43,26 +42,20 @@ class MainActivity : Activity() {
         }
         toast("Now open Minecraft")
         val app = applicationContext
-        Handler(Looper.getMainLooper()).postDelayed({
-            val manager = app.getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(
-                NotificationChannel("invite", "Voice invites", NotificationManager.IMPORTANCE_HIGH)
-            )
-            // Tapping the notification starts MicService directly, so the game stays open
-            val join = PendingIntent.getForegroundService(
-                app, 0, Intent(app, MicService::class.java), PendingIntent.FLAG_IMMUTABLE
-            )
-            manager.notify(
-                1,
-                Notification.Builder(app, "invite")
-                    .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                    .setContentTitle("Join voice")
-                    .setContentText("Tap to turn the mic on")
-                    .setContentIntent(join)
-                    .setAutoCancel(true)
-                    .build()
-            )
-        }, 10_000)
+        Handler(Looper.getMainLooper()).postDelayed({ showInvite(app) }, 10_000)
+    }
+
+    // The token is this phone's push address
+    private fun copyToken() {
+        FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
+            if (!task.isSuccessful) {
+                toast("Token failed: ${task.exception?.message}")
+                return@addOnCompleteListener
+            }
+            getSystemService(ClipboardManager::class.java)
+                .setPrimaryClip(ClipData.newPlainText("token", task.result))
+            toast("Token copied")
+        }
     }
 
     private fun toast(message: String) =
