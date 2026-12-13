@@ -12,6 +12,10 @@ import java.util.UUID
 
 class HostService : Service() {
 
+    companion object {
+        @Volatile var running = false
+    }
+
     private var server: WebSocketServer? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -21,6 +25,7 @@ class HostService : Service() {
             NotificationChannel("host", "Host running", NotificationManager.IMPORTANCE_LOW)
         )
         startForeground(3, status("Starting..."))
+        running = true
         if (server == null) startServer()
         return START_NOT_STICKY
     }
@@ -81,6 +86,7 @@ class HostService : Service() {
     override fun onDestroy() {
         server?.stop(1000)
         server = null
+        running = false
         super.onDestroy()
     }
 }
