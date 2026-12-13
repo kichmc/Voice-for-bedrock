@@ -2,8 +2,6 @@ package com.kichuu.voicetest
 
 import android.Manifest
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.os.*
 import android.view.Gravity
@@ -19,13 +17,20 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(48, 48, 48, 48)
             addView(button("Allow mic + notifications") { askPermissions() })
+            val prefs = getSharedPreferences("voice", MODE_PRIVATE)
+            val name = input("Your gamertag (exact)", prefs.getString("name", ""))
+            val key = input("Host password (host only)", prefs.getString("key", ""))
+            addView(name)
+            addView(key)
+            addView(button("Save") {
+                save(name.text.toString().trim(), key.text.toString().trim())
+            })
             addView(button("Start host") {
                 startForegroundService(Intent(this@MainActivity, HostService::class.java))
             })
             addView(button("Stop host") {
                 stopService(Intent(this@MainActivity, HostService::class.java))
             })
-            addView(button("Copy push token") { copyToken() })
         })
     }
 
@@ -40,13 +45,23 @@ class MainActivity : Activity() {
         requestPermissions(list.toTypedArray(), 1)
     }
 
-    private fun copyToken() {
-        FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
-            if (task.isSuccessful) {
-                getSystemService(ClipboardManager::class.java)
-                    .setPrimaryClip(ClipData.newPlainText("token", task.result))
-                Toast.makeText(this, "Token copied", Toast.LENGTH_SHORT).show()
-            }
+    private fun input(label: String, value: String?) = EditText(this).apply {
+        hint = label
+        setSingleLine()
+        setText(value)
+    }
+
+    // A topic is like a channel: pushes for this gamertag come to this phone
+    private fun save(name: String, key: String) {
+        val prefs = getSharedPreferences("voice", MODE_PRIVATE)
+        val old = prefs.getString("name", "") ?: ""
+        val push = FirebaseMessaging.getInstance()
+        if (old.isNotEmpty() && old != name) push.unsubscribeFromTopic(topicFor(old))
+        prefs.edit().putString("name", name).putString("key", key).apply()
+        if (name.isEmpty()) return
+        push.subscribeToTopic(topicFor(name)).addOnCompleteListener {
+            val text = if (it.isSuccessful) "Linked: $name" else "Failed, check internet"
+            Toast.makeText(this, text, Toast.LENGTH_LONG).show()
         }
     }
 }

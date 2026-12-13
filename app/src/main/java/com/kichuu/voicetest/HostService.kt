@@ -7,7 +7,9 @@ import org.java_websocket.WebSocket
 import org.java_websocket.handshake.ClientHandshake
 import org.java_websocket.server.WebSocketServer
 import org.json.JSONObject
+import java.net.HttpURLConnection
 import java.net.InetSocketAddress
+import java.net.URL
 import java.util.UUID
 
 class HostService : Service() {
@@ -46,11 +48,16 @@ class HostService : Service() {
                 if (data.getJSONObject("header").optString("eventName") != "PlayerMessage") return
                 val body = data.getJSONObject("body")
                 if (body.optString("message") != "!join") return
-                val command = JSONObject()
-                    .put("version", 1)
-                    .put("origin", JSONObject().put("type", "player"))
-                    .put("commandLine", "say Server kettu: " + body.optString("sender"))
-                conn.send(packet("commandRequest", command))
+                val player = body.optString("sender")
+                // Network calls must not block the Minecraft connection
+                Thread {
+                    val result = sendInvite(player)
+                    val command = JSONObject()
+                        .put("version", 1)
+                        .put("origin", JSONObject().put("type", "player"))
+                        .put("commandLine", "say Voice invite $result: $player")
+                    if (conn.isOpen) conn.send(packet("commandRequest", command))
+                }.start()
             }
 
             override fun onClose(conn: WebSocket, code: Int, reason: String, remote: Boolean) =
@@ -61,6 +68,23 @@ class HostService : Service() {
             isReuseAddr = true
             start()
         }
+    }
+
+    private fun sendInvite(player: String): String = try {
+        val key = getSharedPreferences("voice", MODE_PRIVATE).getString("key", "") ?: ""
+        val http = URL("https://voice-test.ytnoob9656.workers.dev/join")
+            .openConnection() as HttpURLConnection
+        http.requestMethod = "POST"
+        http.doOutput = true
+        http.connectTimeout = 10000
+        http.readTimeout = 10000
+        http.setRequestProperty("x-host-key", key)
+        http.outputStream.use { it.write(JSONObject().put("player", player).toString().toByteArray()) }
+        val code = http.responseCode
+        http.disconnect()
+        if (code == 200) "sent" else "failed ($code)"
+    } catch (e: Exception) {
+        "failed (no internet?)"
     }
 
     private fun packet(purpose: String, body: JSONObject): String {
