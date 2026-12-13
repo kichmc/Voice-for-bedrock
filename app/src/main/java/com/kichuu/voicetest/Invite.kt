@@ -9,16 +9,24 @@ fun showInvite(context: Context) {
     manager.createNotificationChannel(
         NotificationChannel("invite", "Voice invites", NotificationManager.IMPORTANCE_HIGH)
     )
-    val join = PendingIntent.getForegroundService(
-        context, 0, Intent(context, MicService::class.java), PendingIntent.FLAG_IMMUTABLE
+
+    // Tapping the push opens the app. The player then sees the shared-room screen.
+    val openApp = PendingIntent.getActivity(
+        context,
+        0,
+        Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        },
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
+
     manager.notify(
         1,
         Notification.Builder(context, "invite")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Join voice")
-            .setContentText("Tap to turn the mic on")
-            .setContentIntent(join)
+            .setContentTitle("Minecraft voice invite")
+            .setContentText("Tap to open the Main Voice Room")
+            .setContentIntent(openApp)
             .setAutoCancel(true)
             .build()
     )
