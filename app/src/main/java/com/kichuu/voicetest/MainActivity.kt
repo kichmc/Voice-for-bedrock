@@ -4,7 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.pm.PackageManager
+import android.content.Intent
 import android.os.*
 import android.view.Gravity
 import android.widget.*
@@ -18,9 +18,14 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(48, 48, 48, 48)
-            addView(button("1. Allow mic + notifications") { askPermissions() })
-            addView(button("2. Send invite in 10 seconds") { scheduleInvite() })
-            addView(button("3. Copy push token") { copyToken() })
+            addView(button("Allow mic + notifications") { askPermissions() })
+            addView(button("Start host") {
+                startForegroundService(Intent(this@MainActivity, HostService::class.java))
+            })
+            addView(button("Stop host") {
+                stopService(Intent(this@MainActivity, HostService::class.java))
+            })
+            addView(button("Copy push token") { copyToken() })
         })
     }
 
@@ -35,29 +40,13 @@ class MainActivity : Activity() {
         requestPermissions(list.toTypedArray(), 1)
     }
 
-    private fun scheduleInvite() {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            toast("Allow the mic first")
-            return
-        }
-        toast("Now open Minecraft")
-        val app = applicationContext
-        Handler(Looper.getMainLooper()).postDelayed({ showInvite(app) }, 10_000)
-    }
-
-    // The token is this phone's push address
     private fun copyToken() {
         FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
-            if (!task.isSuccessful) {
-                toast("Token failed: ${task.exception?.message}")
-                return@addOnCompleteListener
+            if (task.isSuccessful) {
+                getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newPlainText("token", task.result))
+                Toast.makeText(this, "Token copied", Toast.LENGTH_SHORT).show()
             }
-            getSystemService(ClipboardManager::class.java)
-                .setPrimaryClip(ClipData.newPlainText("token", task.result))
-            toast("Token copied")
         }
     }
-
-    private fun toast(message: String) =
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 }
