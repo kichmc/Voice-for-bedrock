@@ -1,0 +1,11 @@
+name = "minecraft-main-voice-signaling"
+main = "src-index.js"
+compatibility_date = "2026-12-14"
+
+[[durable_objects.bindings]]
+name = "MAIN_ROOM"
+class_name = "MainVoiceRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MainVoiceRoom"]
