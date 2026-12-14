@@ -1,6 +1,8 @@
 # Main Voice Room signaling protocol (Stage 3)
 
-The app connects to `/ws?name=<gamertag>` on this Worker. All clients are routed to one Durable Object named `main-voice-room`.
+The app connects to `/ws?name=<gamertag>` on this Worker and sends `Authorization: Bearer <ROOM_TOKEN>`. All clients are routed to one Durable Object named `main-voice-room`.
+
+The Worker requires a `ROOM_TOKEN` secret configured in Cloudflare. Requests without the matching bearer token receive HTTP 401 before a WebSocket room connection is created. The token is shared by the trusted group; keep it private and rotate it if it is exposed.
 
 ## Server messages
 - `welcome`: `{ type, clientId, room, maxPlayers, peers: [{ clientId, name }] }`
@@ -16,7 +18,7 @@ The app connects to `/ws?name=<gamertag>` on this Worker. All clients are routed
 This server carries signaling messages only. WebRTC media must flow separately between phones (or through a TURN relay when direct connectivity fails).
 
 ## Important prototype limitations
-- The room is currently public to anyone who knows the Worker URL. Do not deploy this as a private production room yet.
+- Authentication is a shared bearer token, not individual player identity. Anyone who obtains the token can join, so share it only with trusted players and rotate it if exposed.
 - The six-connection cap is enforced in the Durable Object.
 - No durable account identity, invite-ticket verification, abuse protection, or TURN credentials are implemented yet.
 - A player name is display text, not proof of Minecraft identity.

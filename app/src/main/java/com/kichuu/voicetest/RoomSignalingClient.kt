@@ -2,6 +2,7 @@ package com.kichuu.voicetest
 
 import org.java_websocket.client.WebSocketClient
 import org.java_websocket.handshake.ServerHandshake
+import org.java_websocket.enums.ReadyState
 import org.json.JSONObject
 import java.net.URI
 
@@ -12,6 +13,7 @@ import java.net.URI
 class RoomSignalingClient(
     private val endpoint: String,
     private val playerName: String,
+    private val roomToken: String,
     private val listener: Listener
 ) {
     interface Listener {
@@ -24,7 +26,8 @@ class RoomSignalingClient(
     private var socket: WebSocketClient? = null
 
     fun connect() {
-        if (socket?.isOpen == true || socket?.isConnecting == true) return
+        val currentSocket = socket
+        if (currentSocket != null && currentSocket.readyState != ReadyState.CLOSED) return
         val uri = try {
             val base = URI(endpoint)
             val separator = if (base.rawQuery.isNullOrEmpty()) "?" else "&"
@@ -35,7 +38,12 @@ class RoomSignalingClient(
             return
         }
 
-        socket = object : WebSocketClient(uri) {
+        if (roomToken.isBlank()) {
+            listener.onError("Missing private room token")
+            return
+        }
+
+        socket = object : WebSocketClient(uri, mapOf("Authorization" to "Bearer $roomToken")) {
             override fun onOpen(handshakedata: ServerHandshake?) {
                 listener.onConnected()
             }

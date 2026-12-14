@@ -13,8 +13,22 @@ export default {
       return new Response("WebSocket upgrade required", { status: 426 });
     }
 
-    const name = (url.searchParams.get("name") || "").trim().slice(0, 32);
-    if (!name) return new Response("Missing player name", { status: 400 });
+    // Require a private shared-room token before allocating a room connection.
+    // Store ROOM_TOKEN as a Worker secret; never commit its value to this project.
+    const expectedToken = env.ROOM_TOKEN;
+    const suppliedHeader = request.headers.get("Authorization") || "";
+    const suppliedToken = suppliedHeader.startsWith("Bearer ")
+      ? suppliedHeader.slice(7)
+      : "";
+    if (!expectedToken || !suppliedToken || suppliedToken !== expectedToken) {
+      return new Response("Unauthorized", { status: 401 });
+    }
+
+    const rawName = (url.searchParams.get("name") || "").trim();
+    if (!rawName || rawName.length > 32) {
+      return new Response("Player name must be 1-32 characters", { status: 400 });
+    }
+    const name = rawName;
 
     const id = env.MAIN_ROOM.idFromName(ROOM_NAME);
     const forwarded = new Request(request);
