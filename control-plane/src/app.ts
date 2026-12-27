@@ -170,13 +170,13 @@ export function createApp(database: Database, options: AppOptions = {}) {
     }
 
     if (request.method === "POST" && url.pathname === "/v1/devices/register") {
-      if (!registrationAllowed(getClientIp(request))) {
-        return json({ error: "registration_rate_limited" }, 429);
-      }
       const input = await readJsonObject(request);
       if (!input) return json({ error: "invalid_json_or_request_too_large" }, 400);
       const gamertag = normalizeGamertag(input.gamertag);
       if (!gamertag) return json({ error: "gamertag_must_be_1_to_16_characters" }, 400);
+      if (!registrationAllowed(getClientIp(request))) {
+        return json({ error: "registration_rate_limited" }, 429);
+      }
 
       const deviceId = randomUUID();
       const accessToken = createDeviceToken();
