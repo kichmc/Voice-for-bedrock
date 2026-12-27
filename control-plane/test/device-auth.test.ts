@@ -124,6 +124,42 @@ describe("device registration API", () => {
     expect(limited.status).toBe(429);
   });
 
+  test("assigns one stable permanent room per server and a different room to another server", async () => {
+    const provision = (serverKey: string, serverName: string) => request("/v1/admin/servers", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: "Bearer test-admin-token"
+      },
+      body: JSON.stringify({ serverKey, serverName })
+    });
+
+    const firstResponse = await provision("server-key-123", "Test Server");
+    expect(firstResponse.status).toBe(201);
+    const first = await firstResponse.json() as { serverId: string; roomId: string };
+
+    const repeatResponse = await provision("server-key-123", "Renamed Server");
+    expect(repeatResponse.status).toBe(201);
+    const repeat = await repeatResponse.json() as { serverId: string; roomId: string; serverName: string };
+    expect(repeat.serverId).toBe(first.serverId);
+    expect(repeat.roomId).toBe(first.roomId);
+    expect(repeat.serverName).toBe("Renamed Server");
+
+    // A fresh request handler over the same database simulates a service restart.
+    app = createApp(database, { adminToken: "test-admin-token", getClientIp: () => "127.0.0.1" });
+    const afterRestartResponse = await provision("server-key-123", "Renamed Server");
+    const afterRestart = await afterRestartResponse.json() as { roomId: string };
+    expect(afterRestart.roomId).toBe(first.roomId);
+
+    const otherResponse = await provision("different-server-key", "Another Server");
+    expect(otherResponse.status).toBe(201);
+    const other = await otherResponse.json() as { roomId: string };
+    expect(other.roomId).not.toBe(first.roomId);
+
+    const count = database.query<{ count: number }, []>("SELECT COUNT(*) AS count FROM rooms").get();
+    expect(count?.count).toBe(2);
+  });
+
   test("keeps server provisioning admin-only", async () => {
     const denied = await request("/v1/admin/servers", {
       method: "POST",
