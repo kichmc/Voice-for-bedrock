@@ -5,7 +5,7 @@ export function normalizeGamertag(value: unknown): string | null {
   const normalized = value.normalize("NFC").trim();
   const length = [...normalized].length;
   if (length < 1 || length > 16) return null;
-  if (/[\\u0000-\\u001f\\u007f]/u.test(normalized)) return null;
+  if (/[\x00-\x1F\x7F]/u.test(normalized)) return null;
   return normalized;
 }
 

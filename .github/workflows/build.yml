@@ -1,10 +1,18 @@
-name: Build APK
+name: Build APK and test control plane
 on: [push, workflow_dispatch]
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Test Bun control plane
+        working-directory: control-plane
+        run: |
+          bun install
+          bun test
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

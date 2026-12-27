@@ -28,7 +28,7 @@ describe("device credential helpers", () => {
     expect(normalizeGamertag("  PlayerOne  ")).toBe("PlayerOne");
     expect(normalizeGamertag("")).toBeNull();
     expect(normalizeGamertag("12345678901234567")).toBeNull();
-    expect(normalizeGamertag("bad\\nname")).toBeNull();
+    expect(normalizeGamertag("bad\nname")).toBeNull();
     expect(normalizeGamertag(42)).toBeNull();
   });
 });
