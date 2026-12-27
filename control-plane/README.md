@@ -1,6 +1,6 @@
-# Voice-for-bedrock control plane (A1)
+# Voice-for-bedrock control plane — A1 and A2
 
-A small Bun + SQLite control plane foundation. It is separate from the audio transport and does not replace the existing Cloudflare signaling prototype.
+Bun + SQLite service for permanent server-room provisioning and device credentials. It is separate from the audio transport and does not replace the existing Cloudflare signaling prototype.
 
 ## Runtime
 
@@ -10,7 +10,7 @@ A small Bun + SQLite control plane foundation. It is separate from the audio tra
 - Set `CONTROL_PLANE_ADMIN_TOKEN` as a server-side secret.
 - Set `PORT` if the hosting platform supplies one.
 
-Start locally:
+Start:
 
 ```sh
 cd control-plane
@@ -18,9 +18,9 @@ bun install
 bun run start
 ```
 
-Health check: `GET /health`
+Run tests with `bun test`. Health check: `GET /health`.
 
-## Register a server (admin-only bootstrap)
+## A1 — register a server
 
 `POST /v1/admin/servers`
 
@@ -29,34 +29,44 @@ Header: `Authorization: Bearer <CONTROL_PLANE_ADMIN_TOKEN>`
 JSON body:
 
 ```json
-{
-  "serverKey": "a-stable-owner-generated-key",
-  "serverName": "My Bedrock Server"
-}
+{ "serverKey": "stable-owner-generated-key", "serverName": "My Bedrock Server" }
 ```
 
-The endpoint creates one server record and one permanent room code. Repeating the same server key returns the same room code; it does not create another room. Different server keys receive different room codes. The room-code uniqueness constraint is enforced by SQLite.
+The endpoint creates one server record and one permanent room code. Repeating the same server key returns the same room code; a different key gets a different room. The admin token and server key must never be embedded in a distributable addon.
 
-The admin token and server key must never be embedded in a distributable Minecraft addon or committed to the repository. This bootstrap endpoint is intended for controlled provisioning only. The later device-registration and verification-challenge stages will replace any need to expose admin credentials to players or addons.
+## A2 — device registration and authentication
 
-## Database
+### Register this phone
 
-SQLite creates its schema on startup. Tables are reserved for:
-- servers and their one-to-one permanent rooms;
-- registered devices and room membership;
-- expiring verification challenges.
+`POST /v1/devices/register`
 
-The latter tables are schema foundations only in A1; their API flows are not implemented yet.
+JSON body: `{ "gamertag": "PlayerOne" }`
+
+A successful response returns a `deviceId`, a random `accessToken` (once only), and `identityStatus: "unverified"`. A typed gamertag is only a display label, not proof of Minecraft account ownership.
+
+The app must store the access token using Android Keystore-backed encrypted storage. Never put it in logs, analytics, a URL, or the repository. This backend stage does not yet wire the Android app to the endpoint.
+
+### Authenticate this phone
+
+Send both headers:
+
+```
+X-Device-Id: <deviceId>
+Authorization: Bearer <accessToken>
+```
+
+- `GET /v1/devices/me` — read the authenticated profile.
+- `PATCH /v1/devices/me/gamertag` — update the display name; identity remains unverified.
+- `DELETE /v1/devices/me` — revoke this device credential.
+
+The server stores only a SHA-256 hash of the 256-bit random token. The raw token is returned once. The API limits registration to five attempts per source IP per ten minutes per process and rejects request bodies over 4 KiB. The per-process limiter is only a development safeguard; production needs durable edge rate limiting.
 
 ## Security and current scope
 
-- Admin route is closed unless `CONTROL_PLANE_ADMIN_TOKEN` is configured.
-- Bearer token comparison uses a constant-time comparison after checking equal lengths.
+- Admin route is closed unless the admin secret is configured.
+- Device token comparisons use constant-time hash comparison.
 - Responses disable caching.
-- No FCM sending, player verification, membership enforcement, Minecraft addon endpoint, or audio relay is implemented in A1.
-- Do not treat a gamertag or room code as proof of identity.
-- Deploy with a persistent volume. Ephemeral storage would lose permanent room assignments.
-
-## Deployment note
-
-This source is not deployed yet. Configure a persistent volume and secrets on the chosen host before deployment. The app must not be considered production-ready until device authentication, challenge verification, rate limits, backups, and integration tests are complete.
+- Database initialization upgrades the A1 devices table in place and preserves existing rows.
+- Gamertags are labels only; no Minecraft identity verification is implemented.
+- No FCM token registration/delivery, room membership enforcement, addon integration, or audio transport is implemented in A2.
+- Deploy only with TLS, a persistent volume, durable rate limiting, backups, and a credential recovery plan. This source is not deployed and is not production-ready.

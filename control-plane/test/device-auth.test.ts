@@ -1,4 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { createApp } from "../src/app";
+import { initializeDatabase } from "../src/db";
 import {
   createDeviceToken,
   hashDeviceToken,
@@ -6,8 +9,23 @@ import {
   tokenMatchesHash
 } from "../src/device-auth";
 
+let database: Database;
+let app: ReturnType<typeof createApp>;
+
+beforeEach(() => {
+  database = new Database(":memory:");
+  initializeDatabase(database);
+  app = createApp(database, { adminToken: "test-admin-token", getClientIp: () => "127.0.0.1" });
+});
+
+afterEach(() => database.close());
+
+function request(path: string, init: RequestInit = {}) {
+  return app(new Request(`http://localhost${path}`, init));
+}
+
 describe("device credential helpers", () => {
-  test("creates high-entropy URL-safe credentials", () => {
+  test("creates unique high-entropy URL-safe credentials", () => {
     const first = createDeviceToken();
     const second = createDeviceToken();
     expect(first.length).toBeGreaterThanOrEqual(40);
@@ -15,7 +33,7 @@ describe("device credential helpers", () => {
     expect(first).toMatch(/^[A-Za-z0-9_-]+$/u);
   });
 
-  test("stores only a fixed-size SHA-256 hash and verifies the original token", () => {
+  test("hashes credentials and compares them safely", () => {
     const token = createDeviceToken();
     const hash = hashDeviceToken(token);
     expect(hash).toMatch(/^[a-f0-9]{64}$/u);
@@ -24,11 +42,131 @@ describe("device credential helpers", () => {
     expect(tokenMatchesHash(token, "not-a-hash")).toBe(false);
   });
 
-  test("normalizes and validates gamertags without treating them as verified identity", () => {
+  test("normalizes gamertags and rejects empty, long, and control-character values", () => {
     expect(normalizeGamertag("  PlayerOne  ")).toBe("PlayerOne");
     expect(normalizeGamertag("")).toBeNull();
     expect(normalizeGamertag("12345678901234567")).toBeNull();
     expect(normalizeGamertag("bad\nname")).toBeNull();
     expect(normalizeGamertag(42)).toBeNull();
+  });
+});
+
+describe("device registration API", () => {
+  test("registers a device and stores only the token hash", async () => {
+    const response = await request("/v1/devices/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ gamertag: "PlayerOne" })
+    });
+    expect(response.status).toBe(201);
+    const result = await response.json() as { deviceId: string; accessToken: string; identityStatus: string };
+    expect(result.deviceId.length).toBeGreaterThan(10);
+    expect(result.accessToken.length).toBeGreaterThanOrEqual(40);
+    expect(result.identityStatus).toBe("unverified");
+
+    const row = database.query<{ device_token_hash: string }, [string]>(
+      "SELECT device_token_hash FROM devices WHERE id = ?"
+    ).get(result.deviceId);
+    expect(row?.device_token_hash).toBe(hashDeviceToken(result.accessToken));
+    expect(row?.device_token_hash).not.toBe(result.accessToken);
+  });
+
+  test("requires valid device credentials and supports profile update and revocation", async () => {
+    const created = await request("/v1/devices/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ gamertag: "PlayerOne" })
+    });
+    const credentials = await created.json() as { deviceId: string; accessToken: string };
+    const headers = {
+      "x-device-id": credentials.deviceId,
+      authorization: `Bearer ${credentials.accessToken}`
+    };
+
+    expect((await request("/v1/devices/me", { headers })).status).toBe(200);
+    expect((await request("/v1/devices/me", {
+      headers: { ...headers, authorization: "Bearer invalid-token" }
+    })).status).toBe(401);
+
+    const updated = await request("/v1/devices/me/gamertag", {
+      method: "PATCH",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ gamertag: "PlayerTwo" })
+    });
+    expect(updated.status).toBe(200);
+    expect((await updated.json() as { gamertag: string }).gamertag).toBe("PlayerTwo");
+
+    const revoked = await request("/v1/devices/me", { method: "DELETE", headers });
+    expect(revoked.status).toBe(200);
+    expect((await request("/v1/devices/me", { headers })).status).toBe(401);
+  });
+
+  test("rejects invalid input and limits repeated registrations", async () => {
+    expect((await request("/v1/devices/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ gamertag: "" })
+    })).status).toBe(400);
+
+    for (let i = 0; i < 5; i++) {
+      const response = await request("/v1/devices/register", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ gamertag: `Player${i}` })
+      });
+      expect(response.status).toBe(201);
+    }
+    const limited = await request("/v1/devices/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ gamertag: "Sixth" })
+    });
+    expect(limited.status).toBe(429);
+  });
+
+  test("keeps server provisioning admin-only", async () => {
+    const denied = await request("/v1/admin/servers", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ serverKey: "server-key-123", serverName: "Test Server" })
+    });
+    expect(denied.status).toBe(401);
+    const allowed = await request("/v1/admin/servers", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: "Bearer test-admin-token"
+      },
+      body: JSON.stringify({ serverKey: "server-key-123", serverName: "Test Server" })
+    });
+    expect(allowed.status).toBe(201);
+  });
+});
+
+describe("A1 database migration", () => {
+  test("adds A2 columns without deleting existing device rows", () => {
+    const legacy = new Database(":memory:");
+    legacy.exec(`
+      CREATE TABLE devices (
+        id TEXT PRIMARY KEY,
+        gamertag TEXT NOT NULL,
+        fcm_token_hash TEXT UNIQUE,
+        created_at TEXT NOT NULL,
+        last_seen_at TEXT
+      );
+      INSERT INTO devices (id, gamertag, created_at)
+      VALUES ('legacy-device', 'OldPlayer', '2026-01-01T00:00:00.000Z');
+    `);
+    initializeDatabase(legacy);
+    const row = legacy.query<{ id: string; gamertag: string; status: string; device_token_hash: string | null }, []>(
+      "SELECT id, gamertag, status, device_token_hash FROM devices WHERE id = 'legacy-device'"
+    ).get();
+    expect(row).toEqual({
+      id: "legacy-device",
+      gamertag: "OldPlayer",
+      status: "active",
+      device_token_hash: null
+    });
+    legacy.close();
   });
 });
