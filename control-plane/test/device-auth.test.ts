@@ -104,6 +104,65 @@ describe("device registration API", () => {
     expect((await request("/v1/devices/me", { headers })).status).toBe(401);
   });
 
+  test("rejects malformed JSON and non-object JSON bodies", async () => {
+    for (const body of ["{", "null", "[]", '"text"']) {
+      const response = await request("/v1/devices/register", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body
+      });
+      expect(response.status).toBe(400);
+    }
+    const count = database.query<{ count: number }, []>(
+      "SELECT COUNT(*) AS count FROM devices"
+    ).get();
+    expect(count?.count).toBe(0);
+  });
+
+  test("does not allow one device token to authenticate as another device", async () => {
+    const register = async (gamertag: string) => {
+      const response = await request("/v1/devices/register", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ gamertag })
+      });
+      return await response.json() as { deviceId: string; accessToken: string };
+    };
+    const first = await register("PlayerOne");
+    const second = await register("PlayerTwo");
+    const response = await request("/v1/devices/me", {
+      headers: {
+        "x-device-id": second.deviceId,
+        authorization: `Bearer ${first.accessToken}`
+      }
+    });
+    expect(response.status).toBe(401);
+  });
+
+  test("revoked credentials cannot update a profile or be revoked again", async () => {
+    const created = await request("/v1/devices/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ gamertag: "PlayerOne" })
+    });
+    const credentials = await created.json() as { deviceId: string; accessToken: string };
+    const headers = {
+      "x-device-id": credentials.deviceId,
+      authorization: `Bearer ${credentials.accessToken}`
+    };
+    expect((await request("/v1/devices/me", { method: "DELETE", headers })).status).toBe(200);
+    expect((await request("/v1/devices/me/gamertag", {
+      method: "PATCH",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ gamertag: "ChangedName" })
+    })).status).toBe(401);
+    expect((await request("/v1/devices/me", { method: "DELETE", headers })).status).toBe(401);
+    const row = database.query<{ gamertag: string; status: string }, [string]>(
+      "SELECT gamertag, status FROM devices WHERE id = ?"
+    ).get(credentials.deviceId);
+    expect(row).toEqual({ gamertag: "PlayerOne", status: "revoked" });
+  });
+
   test("rejects oversized request bodies even without a Content-Length header", async () => {
     const oversizedBody = JSON.stringify({
       gamertag: "PlayerOne",
