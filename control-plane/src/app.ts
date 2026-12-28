@@ -247,7 +247,12 @@ export function createApp(database: Database, options: AppOptions = {}) {
       if (!input) return json({ error: "invalid_json_or_request_too_large" }, 400);
       const gamertag = normalizeGamertag(input.gamertag);
       if (!gamertag) return json({ error: "gamertag_must_be_1_to_16_characters" }, 400);
-      database.query("UPDATE devices SET gamertag = ? WHERE id = ?").run(gamertag, device.id);
+      // Re-check the credential in the UPDATE itself. The request body is read
+      // after initial authentication, so the device may have been revoked meanwhile.
+      const accessToken = (request.headers.get("authorization") || "").slice(7);
+      const update = database.query("UPDATE devices SET gamertag = ? WHERE id = ? AND status = 'active' AND device_token_hash = ?")
+        .run(gamertag, device.id, hashDeviceToken(accessToken));
+      if (update.changes !== 1) return json({ error: "unauthorized" }, 401);
       return json({ deviceId: device.id, gamertag, identityStatus: "unverified" });
     }
 
