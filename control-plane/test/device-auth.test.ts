@@ -101,6 +101,23 @@ describe("device registration API", () => {
     expect((await request("/v1/devices/me", { headers })).status).toBe(401);
   });
 
+  test("rejects oversized request bodies even without a Content-Length header", async () => {
+    const oversizedBody = JSON.stringify({
+      gamertag: "PlayerOne",
+      padding: "x".repeat(5000)
+    });
+    const response = await request("/v1/devices/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: oversizedBody
+    });
+    expect(response.status).toBe(400);
+    const count = database.query<{ count: number }, []>(
+      "SELECT COUNT(*) AS count FROM devices"
+    ).get();
+    expect(count?.count).toBe(0);
+  });
+
   test("rejects invalid input and limits repeated registrations", async () => {
     expect((await request("/v1/devices/register", {
       method: "POST",
