@@ -266,9 +266,15 @@ export function createApp(database: Database, options: AppOptions = {}) {
       if (gamertag !== device.gamertag) return json({ error: "gamertag_does_not_match_device_profile" }, 409);
 
       const timestamp = now();
-      const recent = database.query<{ count: number }, [string, string]>("SELECT COUNT(*) AS count FROM verification_challenges WHERE device_id = ? AND created_at > ?")
-        .get(device.id, new Date(timestamp - 10 * 60 * 1000).toISOString());
-      if ((recent?.count || 0) >= 3) return json({ error: "challenge_rate_limited", retryAfterSeconds: 600 }, 429);
+      const recent = database.query<{ count: number; oldest_created_at: string | null }, [string, string]>(
+        "SELECT COUNT(*) AS count, MIN(created_at) AS oldest_created_at FROM verification_challenges WHERE device_id = ? AND created_at > ?"
+      ).get(device.id, new Date(timestamp - 10 * 60 * 1000).toISOString());
+      if ((recent?.count || 0) >= 3) {
+        const retryAfterSeconds = recent.oldest_created_at
+          ? Math.max(1, Math.ceil((Date.parse(recent.oldest_created_at) + 10 * 60 * 1000 - timestamp) / 1000))
+          : 600;
+        return json({ error: "challenge_rate_limited", retryAfterSeconds }, 429);
+      }
 
       const challengeId = randomUUID();
       const code = randomBytes(5).toString("hex").toUpperCase();
