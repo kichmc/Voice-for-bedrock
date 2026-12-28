@@ -256,11 +256,54 @@ export function createApp(database: Database, options: AppOptions = {}) {
       return json({ deviceId: device.id, gamertag, identityStatus: "unverified" });
     }
 
+    if (request.method === "POST" && url.pathname === "/api/verify/challenge") {
+      const device = authenticateDevice(request);
+      if (!device) return json({ error: "unauthorized" }, 401);
+      const input = await readJsonObject(request);
+      if (!input) return json({ error: "invalid_json_or_request_too_large" }, 400);
+      const gamertag = normalizeGamertag(input.gamertag);
+      if (!gamertag) return json({ error: "gamertag_must_be_1_to_16_characters" }, 400);
+      if (gamertag !== device.gamertag) return json({ error: "gamertag_does_not_match_device_profile" }, 409);
+
+      const timestamp = now();
+      const recent = database.query<{ count: number }, [string, string]>("SELECT COUNT(*) AS count FROM verification_challenges WHERE device_id = ? AND created_at > ?")
+        .get(device.id, new Date(timestamp - 10 * 60 * 1000).toISOString());
+      if ((recent?.count || 0) >= 3) return json({ error: "challenge_rate_limited", retryAfterSeconds: 600 }, 429);
+
+      const challengeId = randomUUID();
+      const code = randomBytes(5).toString("hex").toUpperCase();
+      const createdAt = new Date(timestamp).toISOString();
+      const expiresAt = new Date(timestamp + 5 * 60 * 1000).toISOString();
+      database.query("INSERT INTO verification_challenges (id, device_id, gamertag, code_hash, expires_at, attempts, status, created_at) VALUES (?, ?, ?, ?, ?, 0, 'pending', ?)")
+        .run(challengeId, device.id, gamertag, hashDeviceToken(code), expiresAt, createdAt);
+
+      return json({ challengeId, code, deviceId: device.id, gamertag, status: "pending", attempts: 0, maxAttempts: 5, createdAt, expiresAt }, 201);
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/verify/status") {
+      const device = authenticateDevice(request);
+      if (!device) return json({ error: "unauthorized" }, 401);
+      const challengeId = url.searchParams.get("challengeId") || "";
+      if (!challengeId || challengeId.length > 64) return json({ error: "challenge_id_required" }, 400);
+
+      const challenge = database.query<{ id: string; gamertag: string; expires_at: string; attempts: number; status: "pending" | "expired" | "consumed" | "locked"; created_at: string }, [string, string]>("SELECT id, gamertag, expires_at, attempts, status, created_at FROM verification_challenges WHERE id = ? AND device_id = ?")
+        .get(challengeId, device.id);
+      if (!challenge) return json({ error: "challenge_not_found" }, 404);
+
+      const checkedAt = new Date(now()).toISOString();
+      if (challenge.status === "pending" && challenge.expires_at <= checkedAt) {
+        database.query("UPDATE verification_challenges SET status = 'expired' WHERE id = ? AND device_id = ? AND status = 'pending' AND expires_at <= ?")
+          .run(challenge.id, device.id, checkedAt);
+        challenge.status = "expired";
+      }
+
+      return json({ challengeId: challenge.id, gamertag: challenge.gamertag, status: challenge.status, attempts: challenge.attempts, maxAttempts: 5, createdAt: challenge.created_at, expiresAt: challenge.expires_at });
+    }
+
     if (url.pathname === "/v1/devices/me" && request.method === "DELETE") {
       const device = authenticateDevice(request);
       if (!device) return json({ error: "unauthorized" }, 401);
-      database.query("UPDATE devices SET status = 'revoked', device_token_hash = NULL WHERE id = ?")
-        .run(device.id);
+      database.query("UPDATE devices SET status = 'revoked', device_token_hash = NULL WHERE id = ?").run(device.id);
       return json({ revoked: true });
     }
 
