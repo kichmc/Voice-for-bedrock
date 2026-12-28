@@ -70,3 +70,18 @@ The server stores only a SHA-256 hash of the 256-bit random token. The raw token
 - Gamertags are labels only; no Minecraft identity verification is implemented.
 - No FCM token registration/delivery, room membership enforcement, addon integration, or audio transport is implemented in A2.
 - Deploy only with TLS, a persistent volume, durable rate limiting, backups, and a credential recovery plan. This source is not deployed and is not production-ready.
+
+
+## A3a — verification challenge lifecycle
+
+A3a exposes a per-device challenge lifecycle only; it does **not** confirm Minecraft ownership.
+
+- `POST /api/verify/challenge` requires the authenticated device headers from A2 and JSON `{ "gamertag": "PlayerOne" }`. The supplied gamertag must match that device's saved profile.
+- The response contains a one-time, 10-character hexadecimal code. The database stores only its SHA-256 hash, along with the owning device ID and gamertag.
+- Challenges expire after five minutes.
+- Each device can create at most three challenges in a rolling ten-minute window.
+- `GET /api/verify/status?challengeId=<id>` requires the same device credentials. A different device receives `404`; the endpoint never reveals another device's challenge.
+- Status is `pending` until its expiry, then becomes `expired`. The schema also reserves `consumed` and `locked` states for the later confirmation stage.
+- The challenge record carries a five-attempt maximum. Failed confirmation attempts cannot be counted yet because the server-confirmation endpoint is deliberately deferred to A3b.
+
+A3a does not provide `POST /api/verify/confirm`, does not mark any player verified, and does not claim that a Bedrock server has seen the code. A3b must implement confirmation only after the Visihost/Bedrock compatibility checks are completed.
