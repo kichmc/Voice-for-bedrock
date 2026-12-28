@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createApp } from "../src/app";
 import { initializeDatabase } from "../src/db";
 import {
@@ -193,6 +196,51 @@ describe("device registration API", () => {
       body: JSON.stringify({ serverKey: "server-key-123", serverName: "Test Server" })
     });
     expect(allowed.status).toBe(201);
+  });
+
+  test("keeps the permanent room after closing and reopening the SQLite database", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "voice-control-plane-"));
+    const databasePath = join(directory, "control-plane.sqlite");
+    let firstDatabase: Database | undefined;
+    let reopenedDatabase: Database | undefined;
+
+    try {
+      firstDatabase = new Database(databasePath);
+      initializeDatabase(firstDatabase);
+      const firstApp = createApp(firstDatabase, { adminToken: "test-admin-token" });
+      const firstResponse = await firstApp(new Request("http://localhost/v1/admin/servers", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer test-admin-token"
+        },
+        body: JSON.stringify({ serverKey: "persistent-server-key", serverName: "Persistent Server" })
+      }));
+      expect(firstResponse.status).toBe(201);
+      const first = await firstResponse.json() as { serverId: string; roomId: string };
+      firstDatabase.close();
+      firstDatabase = undefined;
+
+      reopenedDatabase = new Database(databasePath);
+      initializeDatabase(reopenedDatabase);
+      const reopenedApp = createApp(reopenedDatabase, { adminToken: "test-admin-token" });
+      const reopenedResponse = await reopenedApp(new Request("http://localhost/v1/admin/servers", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer test-admin-token"
+        },
+        body: JSON.stringify({ serverKey: "persistent-server-key", serverName: "Persistent Server" })
+      }));
+      expect(reopenedResponse.status).toBe(201);
+      const reopened = await reopenedResponse.json() as { serverId: string; roomId: string };
+      expect(reopened.serverId).toBe(first.serverId);
+      expect(reopened.roomId).toBe(first.roomId);
+    } finally {
+      firstDatabase?.close();
+      reopenedDatabase?.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });
 
