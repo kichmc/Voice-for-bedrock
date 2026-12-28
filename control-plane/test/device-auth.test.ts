@@ -139,6 +139,47 @@ describe("device registration API", () => {
     expect(response.status).toBe(401);
   });
 
+  test("does not allow a profile update to race with device revocation", async () => {
+    const created = await request("/v1/devices/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ gamertag: "PlayerOne" })
+    });
+    const credentials = await created.json() as { deviceId: string; accessToken: string };
+    const headers = {
+      "x-device-id": credentials.deviceId,
+      authorization: `Bearer ${credentials.accessToken}`,
+      "content-type": "application/json"
+    };
+
+    let releaseBody!: () => void;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        releaseBody = () => {
+          controller.enqueue(new TextEncoder().encode(JSON.stringify({ gamertag: "ChangedName" })));
+          controller.close();
+        };
+      }
+    });
+    const pendingUpdate = app(new Request("http://localhost/v1/devices/me/gamertag", {
+      method: "PATCH",
+      headers,
+      body,
+      duplex: "half"
+    } as RequestInit));
+
+    // Let the handler authenticate, then pause while it awaits the request body.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    database.query("UPDATE devices SET status = 'revoked', device_token_hash = NULL WHERE id = ?")
+      .run(credentials.deviceId);
+    releaseBody();
+
+    expect((await pendingUpdate).status).toBe(401);
+    const row = database.query<{ gamertag: string; status: string }, [string]>(
+      "SELECT gamertag, status FROM devices WHERE id = ?"
+    ).get(credentials.deviceId);
+    expect(row).toEqual({ gamertag: "PlayerOne", status: "revoked" });
+  });
   test("revoked credentials cannot update a profile or be revoked again", async () => {
     const created = await request("/v1/devices/register", {
       method: "POST",
