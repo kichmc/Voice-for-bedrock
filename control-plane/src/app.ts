@@ -28,17 +28,47 @@ function json(data: unknown, status = 200): Response {
 }
 
 async function readJsonObject(request: Request): Promise<Record<string, unknown> | null> {
-  const contentLength = Number(request.headers.get("content-length") || "0");
-  if (contentLength > 4096) return null;
+  const contentLengthHeader = request.headers.get("content-length");
+  if (contentLengthHeader !== null) {
+    const contentLength = Number(contentLengthHeader);
+    if (!Number.isSafeInteger(contentLength) || contentLength < 0 || contentLength > 4096) {
+      return null;
+    }
+  }
+
+  const reader = request.body?.getReader();
+  if (!reader) return null;
+
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
   try {
-    const raw = await request.text();
-    if (raw.length > 4096) return null;
-    const parsed: unknown = JSON.parse(raw);
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > 4096) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+
+    const body = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      body.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+
+    const parsed: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
     return parsed && typeof parsed === "object" && !Array.isArray(parsed)
       ? parsed as Record<string, unknown>
       : null;
   } catch {
+    try { await reader.cancel(); } catch {}
     return null;
+  } finally {
+    reader.releaseLock();
   }
 }
 
