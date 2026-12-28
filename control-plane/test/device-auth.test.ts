@@ -458,7 +458,7 @@ describe("A3a verification challenges", () => {
     expect(row?.status).toBe("expired");
   });
 
-  test("limits challenge creation to three per device in ten minutes", async () => {
+  test("limits challenge creation and reports the actual retry time", async () => {
     const device = await registerDevice();
     const create = () => request("/api/verify/challenge", {
       method: "POST",
@@ -468,9 +468,13 @@ describe("A3a verification challenges", () => {
     expect((await create()).status).toBe(201);
     expect((await create()).status).toBe(201);
     expect((await create()).status).toBe(201);
-    expect((await create()).status).toBe(429);
 
-    clockNow += 10 * 60 * 1000 + 1;
+    clockNow += 2 * 60 * 1000;
+    const limited = await create();
+    expect(limited.status).toBe(429);
+    expect((await limited.json() as { retryAfterSeconds: number }).retryAfterSeconds).toBe(480);
+
+    clockNow += 8 * 60 * 1000 + 1;
     expect((await create()).status).toBe(201);
   });
 });
