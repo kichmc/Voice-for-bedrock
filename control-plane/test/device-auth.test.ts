@@ -14,11 +14,13 @@ import {
 
 let database: Database;
 let app: ReturnType<typeof createApp>;
+let clockNow: number;
 
 beforeEach(() => {
+  clockNow = Date.now();
   database = new Database(":memory:");
   initializeDatabase(database);
-  app = createApp(database, { adminToken: "test-admin-token", getClientIp: () => "127.0.0.1" });
+  app = createApp(database, { adminToken: "test-admin-token", getClientIp: () => "127.0.0.1", now: () => clockNow });
 });
 
 afterEach(() => database.close());
@@ -341,6 +343,135 @@ describe("device registration API", () => {
       reopenedDatabase?.close();
       rmSync(directory, { recursive: true, force: true });
     }
+  });
+});
+
+describe("A3a verification challenges", () => {
+  async function registerDevice(gamertag = "PlayerOne") {
+    const response = await request("/v1/devices/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ gamertag })
+    });
+    expect(response.status).toBe(201);
+    return await response.json() as { deviceId: string; accessToken: string };
+  }
+
+  function authHeaders(device: { deviceId: string; accessToken: string }) {
+    return {
+      "x-device-id": device.deviceId,
+      authorization: `Bearer ${device.accessToken}`
+    };
+  }
+
+  test("creates a one-time device-bound code and stores only its hash", async () => {
+    const device = await registerDevice();
+    const response = await request("/api/verify/challenge", {
+      method: "POST",
+      headers: { ...authHeaders(device), "content-type": "application/json" },
+      body: JSON.stringify({ gamertag: "PlayerOne" })
+    });
+    expect(response.status).toBe(201);
+    const result = await response.json() as {
+      challengeId: string; code: string; deviceId: string; gamertag: string;
+      status: string; attempts: number; maxAttempts: number; expiresAt: string;
+    };
+    expect(result.code).toMatch(/^[A-F0-9]{10}$/u);
+    expect(result.deviceId).toBe(device.deviceId);
+    expect(result.gamertag).toBe("PlayerOne");
+    expect(result.status).toBe("pending");
+    expect(result.attempts).toBe(0);
+    expect(result.maxAttempts).toBe(5);
+    expect(Date.parse(result.expiresAt) - clockNow).toBe(5 * 60 * 1000);
+
+    const row = database.query<{ code_hash: string; gamertag: string; device_id: string }, [string]>(
+      "SELECT code_hash, gamertag, device_id FROM verification_challenges WHERE id = ?"
+    ).get(result.challengeId);
+    expect(row?.code_hash).toBe(hashDeviceToken(result.code));
+    expect(row?.code_hash).not.toBe(result.code);
+    expect(row?.device_id).toBe(device.deviceId);
+    expect(row?.gamertag).toBe("PlayerOne");
+  });
+
+  test("requires device authentication and matching profile gamertag", async () => {
+    const unauthenticated = await request("/api/verify/challenge", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ gamertag: "PlayerOne" })
+    });
+    expect(unauthenticated.status).toBe(401);
+
+    const device = await registerDevice();
+    const mismatch = await request("/api/verify/challenge", {
+      method: "POST",
+      headers: { ...authHeaders(device), "content-type": "application/json" },
+      body: JSON.stringify({ gamertag: "SomeoneElse" })
+    });
+    expect(mismatch.status).toBe(409);
+    const count = database.query<{ count: number }, []>(
+      "SELECT COUNT(*) AS count FROM verification_challenges"
+    ).get();
+    expect(count?.count).toBe(0);
+  });
+
+  test("status is visible only to the owning device", async () => {
+    const owner = await registerDevice("PlayerOne");
+    const other = await registerDevice("PlayerTwo");
+    const created = await request("/api/verify/challenge", {
+      method: "POST",
+      headers: { ...authHeaders(owner), "content-type": "application/json" },
+      body: JSON.stringify({ gamertag: "PlayerOne" })
+    });
+    const challenge = await created.json() as { challengeId: string };
+
+    const denied = await request(`/api/verify/status?challengeId=${challenge.challengeId}`, {
+      headers: authHeaders(other)
+    });
+    expect(denied.status).toBe(404);
+
+    const allowed = await request(`/api/verify/status?challengeId=${challenge.challengeId}`, {
+      headers: authHeaders(owner)
+    });
+    expect(allowed.status).toBe(200);
+    const result = await allowed.json() as { status: string; attempts: number; maxAttempts: number };
+    expect(result).toEqual({ challengeId: challenge.challengeId, gamertag: "PlayerOne", status: "pending", attempts: 0, maxAttempts: 5, createdAt: expect.any(String), expiresAt: expect.any(String) });
+  });
+
+  test("expires a pending challenge after five minutes", async () => {
+    const device = await registerDevice();
+    const created = await request("/api/verify/challenge", {
+      method: "POST",
+      headers: { ...authHeaders(device), "content-type": "application/json" },
+      body: JSON.stringify({ gamertag: "PlayerOne" })
+    });
+    const challenge = await created.json() as { challengeId: string; expiresAt: string };
+    clockNow += 5 * 60 * 1000 + 1;
+
+    const status = await request(`/api/verify/status?challengeId=${challenge.challengeId}`, {
+      headers: authHeaders(device)
+    });
+    expect(status.status).toBe(200);
+    expect((await status.json() as { status: string }).status).toBe("expired");
+    const row = database.query<{ status: string }, [string]>(
+      "SELECT status FROM verification_challenges WHERE id = ?"
+    ).get(challenge.challengeId);
+    expect(row?.status).toBe("expired");
+  });
+
+  test("limits challenge creation to three per device in ten minutes", async () => {
+    const device = await registerDevice();
+    const create = () => request("/api/verify/challenge", {
+      method: "POST",
+      headers: { ...authHeaders(device), "content-type": "application/json" },
+      body: JSON.stringify({ gamertag: "PlayerOne" })
+    });
+    expect((await create()).status).toBe(201);
+    expect((await create()).status).toBe(201);
+    expect((await create()).status).toBe(201);
+    expect((await create()).status).toBe(429);
+
+    clockNow += 10 * 60 * 1000 + 1;
+    expect((await create()).status).toBe(201);
   });
 });
 
