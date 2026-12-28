@@ -501,4 +501,58 @@ describe("A1 database migration", () => {
     });
     legacy.close();
   });
+
+  test("migrates the earlier challenge placeholder table without losing its records", () => {
+    const legacy = new Database(":memory:");
+    legacy.exec(`
+      CREATE TABLE servers (
+        id TEXT PRIMARY KEY,
+        external_key TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE devices (
+        id TEXT PRIMARY KEY,
+        gamertag TEXT NOT NULL,
+        fcm_token_hash TEXT UNIQUE,
+        created_at TEXT NOT NULL,
+        last_seen_at TEXT
+      );
+      CREATE TABLE verification_challenges (
+        id TEXT PRIMARY KEY,
+        server_id TEXT NOT NULL,
+        device_id TEXT NOT NULL,
+        challenge_hash TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL CHECK (status IN ('pending', 'verified', 'expired', 'locked')),
+        created_at TEXT NOT NULL
+      );
+      INSERT INTO servers VALUES ('server-1', 'server-key-1', 'Server', '2026-01-01T00:00:00.000Z');
+      INSERT INTO devices (id, gamertag, created_at)
+      VALUES ('device-1', 'PlayerOne', '2026-01-01T00:00:00.000Z');
+      INSERT INTO verification_challenges
+      VALUES ('challenge-1', 'server-1', 'device-1', 'old-hash', '2026-01-01T00:05:00.000Z', 8, 'verified', '2026-01-01T00:00:00.000Z');
+    `);
+
+    initializeDatabase(legacy);
+    const migrated = legacy.query<{
+      id: string; server_id: string; device_id: string; gamertag: string;
+      code_hash: string; attempts: number; status: string; consumed_at: string | null;
+    }, []>(`
+      SELECT id, server_id, device_id, gamertag, code_hash, attempts, status, consumed_at
+      FROM verification_challenges WHERE id = 'challenge-1'
+    `).get();
+    expect(migrated).toEqual({
+      id: "challenge-1",
+      server_id: "server-1",
+      device_id: "device-1",
+      gamertag: "PlayerOne",
+      code_hash: "old-hash",
+      attempts: 5,
+      status: "consumed",
+      consumed_at: null
+    });
+    legacy.close();
+  });
 });
